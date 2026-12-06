@@ -1,0 +1,30 @@
+{
+  "name": "@local/dsh-bash-podman",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Run every agent bash command inside a Podman container, workspace mounted read-write, hard-fail when Podman is unavailable.",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "Dockerfile",
+    "locale/*.json",
+    "docs",
+    "icon.svg"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/dsh-bash-local": "^0.2.2-rc.5",
+    "@deepseek-ai/dsh-sandbox": "^0.2.2-rc.5",
+    "@deepseek-ai/schemastery": "^0.2.2-rc.5"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

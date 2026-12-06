@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Podman command sandbox",
+    "description": "Runs every agent bash command inside a Podman container with the session workspace mounted read-write. Bootstraps the Podman machine and builds the toolchain image on first use; hard-fails instead of falling back to the host.",
+    "detail": "docs/DETAIL.md"
+  }
+}

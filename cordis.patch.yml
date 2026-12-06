@@ -1,0 +1,16 @@
+# Replaces the host Seatbelt bash executor with the Podman sandbox executor.
+# The Seatbelt confinement provider (`sandbox`) and the sandbox policy stay
+# mounted: the bash tool keeps resolving per-session modes and workspace roots
+# exactly as before, but every command now runs inside `podman run`.
+
+# Drop the local (host) bash executor row...
+- id: bash-sandbox
+  name: '@deepseek-ai/dsh-bash-sandbox'
+  disabled: true
+
+# ...and mount the Podman executor in its place, registered as `ctx.shell`.
+- insert:
+    - id: bash-podman
+      name: '@local/dsh-bash-podman'
+      inject: [subprocess, sandboxPolicy]
+      config: {}
