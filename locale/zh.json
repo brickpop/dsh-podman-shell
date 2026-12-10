@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Podman 命令沙箱",
-    "description": "将智能体的每条 bash 命令放入 Podman 容器执行，会话工作区以读写方式挂载。首次使用时自动启动 Podman machine 并构建工具链镜像；Podman 不可用时直接报错，不回退到宿主机。",
+    "description": "将智能体的每条 bash 命令放入每个会话专属的 Podman 容器执行，会话工作区以读写方式挂载，主目录位于内存中并保留到 DSH 关闭。首次使用时自动启动 Podman machine 并构建工具链镜像；Podman 不可用时直接报错，不回退到宿主机。",
     "detail": "docs/DETAIL.md"
   }
 }
