@@ -5,9 +5,12 @@ import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { SANDBOX_UNAVAILABLE } from '@deepseek-ai/dsh-sandbox'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import PodmanBashExecutor from '../index.js'
 
 const WORKSPACE = '/Users/me/project'
+const IMAGE = `localhost/dsh-sandbox:${createHash('sha256').update(readFileSync(new URL('../Containerfile', import.meta.url))).digest('hex').slice(0, 12)}`
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
 /** Teardowns of the current test's setups: finish stray commands (whose
  * deadline timers would keep the process alive), then unload the plugin. */
@@ -76,7 +79,7 @@ test('one session container serves every command, with an in-memory home', async
   const start = starts()[0]
   assert.ok(start.join(' ').includes('type=tmpfs,destination=/home/agent'))
   assert.ok(start.includes(`${WORKSPACE}:${WORKSPACE}:rw`))
-  assert.deepEqual(start.slice(-3), ['localhost/dsh-sandbox:latest', 'catatonit', '-P'])
+  assert.deepEqual(start.slice(-3), [IMAGE, 'catatonit', '-P'])
 
   const name = start[start.indexOf('--name') + 1]
   const [first, second] = commands.map((command) => command.argv)
@@ -232,9 +235,33 @@ test('missing image with autoBuild off hard-fails without starting anything', as
   assert.equal(starts().length, 0)
 })
 
-test('a missing image is built from the bundled Containerfile', async () => {
-  const { run, calls } = await setup({ respond: answer('image', { exitCode: 1 }) })
+test('a missing managed image is built from the Containerfile, then older tags are dropped', async () => {
+  const listing = ['localhost/dsh-sandbox:latest', IMAGE, 'localhost/dsh-sandbox:0123456789ab'].join('\n')
+  const { run, calls, named } = await setup({
+    respond: (args) => (args[0] === 'image' && args[1] === 'exists' ? { exitCode: 1 } : args[0] === 'images' ? { stdout: listing } : {}),
+  })
   await run()
   const build = calls.find((args) => args[0] === 'build')
+  assert.equal(build[build.indexOf('--tag') + 1], IMAGE)
   assert.match(build[build.indexOf('--file') + 1], /\/Containerfile$/)
+  const removed = calls.find((args) => args[0] === 'image' && args[1] === 'rm')
+  assert.deepEqual(removed.slice(2), ['localhost/dsh-sandbox:latest', 'localhost/dsh-sandbox:0123456789ab'])
+  assert.equal(named('run').length, 1)
+})
+
+test('an existing managed image is reused without building or cleanup', async () => {
+  const { run, calls } = await setup()
+  await run()
+  assert.ok(!calls.some((args) => args[0] === 'build' || args[0] === 'images'))
+})
+
+test('a configured image is used verbatim and other images are left alone', async () => {
+  const { run, calls, starts } = await setup({
+    config: { image: 'registry.example/sandbox@sha256:abc' },
+    respond: (args) => (args[0] === 'image' && args[1] === 'exists' ? { exitCode: 1 } : {}),
+  })
+  await run()
+  assert.ok(calls.some((args) => args[0] === 'build' && args.includes('registry.example/sandbox@sha256:abc')))
+  assert.ok(!calls.some((args) => args[0] === 'images'), 'no cleanup of images the plugin does not manage')
+  assert.ok(starts()[0].includes('registry.example/sandbox@sha256:abc'))
 })

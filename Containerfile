@@ -1,6 +1,6 @@
 # dsh-sandbox: the toolchain image the Podman bash executor runs commands in.
-# Built automatically by the plugin when the tag is missing; rebuild with:
-#   podman build -t localhost/dsh-sandbox:latest -f Containerfile .
+# Built automatically by the plugin as localhost/dsh-sandbox:<hash of this
+# file>, so any edit here triggers a rebuild on the next DSH start.
 FROM docker.io/library/debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \

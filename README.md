@@ -100,7 +100,7 @@ the container (and home) it started with.
 
 | Key              | Default                        | Notes                                                    |
 | ---------------- | ------------------------------ | -------------------------------------------------------- |
-| `image`          | `localhost/dsh-sandbox:latest` | A digest ref pins a build; pair with `autoBuild: false`  |
+| `image`          | (managed)                      | Empty: built from `Containerfile`, tagged by its hash. Set to use your own image |
 | `autoBuild`      | `true`                         | Build `image` from the bundled `Containerfile` if missing |
 | `homeSizeMb`     | `4096`                         | Cap of the in-memory home                                |
 | `tmpfsSizeMb`    | `1024`                         | Cap of the in-memory `/tmp`                              |
@@ -119,12 +119,10 @@ exactly as in the stock executor. Full contract: [`docs/DETAIL.md`](docs/DETAIL.
 
 ## Customizing the image
 
-Add tools to `Containerfile`, then rebuild (or delete the image and let the
-plugin rebuild it on the next command):
-
-```sh
-podman build -t localhost/dsh-sandbox:latest -f Containerfile .
-```
+Edit `Containerfile`. With `image` left empty, the plugin tags its image
+`localhost/dsh-sandbox:<hash of Containerfile>`, so after the edit the first
+command following a DSH restart (or plugin reload) builds the new image, and
+older `localhost/dsh-sandbox` tags are removed. No manual rebuild or cleanup.
 
 Keep the `agent` user at uid 1000 with home `/home/agent`: the executor's
 defaults rely on it.
@@ -141,13 +139,13 @@ container. After changing the container flags or the `Containerfile`, smoke
 test by hand:
 
 ```sh
-podman build -t localhost/dsh-sandbox:latest -f Containerfile .
+podman build -t dsh-smoke -f Containerfile .
 # Drop the --userns line on rootful podman.
 podman run -d --name dsh-smoke --read-only --user 1000:1000 --cap-drop ALL \
   --userns keep-id:uid=1000,gid=1000 \
   --tmpfs /tmp:size=1024m \
   --mount type=tmpfs,destination=/home/agent,tmpfs-size=4096m,tmpfs-mode=0700,chown=true \
-  -v "$PWD:$PWD:rw" localhost/dsh-sandbox:latest catatonit -P
+  -v "$PWD:$PWD:rw" dsh-smoke catatonit -P
 podman exec dsh-smoke bash -c 'id; echo $HOME; touch ~/ok && ls -la ~'
 podman exec dsh-smoke bash -c 'ls ~/ok'   # survives across exec calls
 podman exec -w "$PWD" dsh-smoke bash -c 'touch smoke-ok && rm smoke-ok'   # workspace writable
@@ -155,7 +153,7 @@ podman exec -w "$PWD" dsh-smoke bash -c 'touch smoke-ok && rm smoke-ok'   # work
 podman exec -e DSH_JOB=1 dsh-smoke bash -c 'setsid sleep 300 & sleep 300 &'
 podman exec dsh-smoke bash -c 'grep -lzx DSH_JOB=1 /proc/[0-9]*/environ | cut -d/ -f3 | xargs kill -KILL'
 podman exec dsh-smoke pgrep sleep || echo 'all gone'
-podman rm -f --time 0 dsh-smoke
+podman rm -f --time 0 dsh-smoke && podman image rm dsh-smoke
 ```
 
 ## Known issues

@@ -11,7 +11,9 @@ client that carries the command across the VM boundary.
   `podman` client on the PATH, start the Podman machine when the API is
   unreachable (`machine start`, or `machine init` first if none exists),
   ensure the sandbox image exists (building it from the bundled
-  `Containerfile` when missing), then remove session containers left behind
+  `Containerfile` when missing; the managed image is tagged by the
+  Containerfile's content hash, so an edited Containerfile always rebuilds,
+  and older managed tags are removed afterwards), then remove session containers left behind
   by DSH processes that no longer exist.
 - **Session container**: the first command starts one long-lived container
   (`podman run -d`, PID 1 `catatonit -P`) with the session workspace
@@ -58,9 +60,9 @@ Edit on the Plugins page (all live, no reload). Settings that shape the
 session container take effect in a fresh container; a running session keeps
 the one it started with until DSH closes.
 
-`image` (default `localhost/dsh-sandbox:latest`; a digest reference such as
-`localhost/dsh-sandbox@sha256:…` pins the build, pair it with
-`autoBuild: false`), `autoBuild`, `machine` (empty selects the default
+`image` (empty by default: the managed `localhost/dsh-sandbox:<hash>` built
+from the bundled Containerfile; set it to use your own image, for example a
+pinned digest paired with `autoBuild: false`), `autoBuild`, `machine` (empty selects the default
 machine), `autoInit`, `network` (`bridge`, or `none` for full isolation),
 `capDrop`, `readOnlyRootfs`, `runAs`, `pidsLimit`, `memory`, `cpus`,
 `homeSizeMb`, `tmpfsSizeMb`, `extraArgs`, plus the standard bash budgets

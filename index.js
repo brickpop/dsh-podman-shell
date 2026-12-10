@@ -22,12 +22,25 @@
 
 import path from 'node:path'
 import os from 'node:os'
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 import { LocalBashExecutor, ENV_OVERRIDES } from '@deepseek-ai/dsh-bash-local'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 
 const packageDir = path.dirname(fileURLToPath(import.meta.url))
+const containerfile = path.join(packageDir, 'Containerfile')
+
+/**
+ * The image built from the bundled Containerfile is tagged by its content, so
+ * editing the Containerfile (or updating the plugin) yields a new tag that
+ * does not exist yet, and the first command after the next load rebuilds
+ * instead of silently reusing a stale image. Hashed once per module load,
+ * matching the once-per-activation bootstrap that builds it.
+ */
+const MANAGED_REPO = 'localhost/dsh-sandbox'
+const MANAGED_IMAGE = `${MANAGED_REPO}:${createHash('sha256').update(readFileSync(containerfile)).digest('hex').slice(0, 12)}`
 
 /** Per-stream capture cap for the podman client's own diagnostics. */
 const CLIENT_OUTPUT_BYTES = 256 * 1024
@@ -104,8 +117,8 @@ export default class PodmanBashExecutor extends LocalBashExecutor {
     // container started; a running session keeps the settings it started with.
     /** Podman client executable (bare PATH name or absolute path). */
     podmanBinary: z.string().default('podman').volatile(),
-    /** Sandbox image; auto-built from the bundled Containerfile when missing. */
-    image: z.string().default('localhost/dsh-sandbox:latest').volatile(),
+    /** Sandbox image; empty uses the bundled Containerfile, tagged by its content hash. */
+    image: z.string().default('').volatile(),
     /** Auto-build the configured image when it does not exist. */
     autoBuild: z.boolean().default(true).volatile(),
     /** Podman machine name; empty selects the single/default machine (macOS/Windows). */
@@ -240,7 +253,7 @@ export default class PodmanBashExecutor extends LocalBashExecutor {
     args.push(...this.config.extraArgs.get())
     // catatonit in pause mode as PID 1: it reaps orphans and, being PID 1,
     // ignores signals sent from inside, so `kill -9 -1` cannot end the session.
-    args.push(this.config.image.get(), 'catatonit', '-P')
+    args.push(this.image(), 'catatonit', '-P')
     return args
   }
 
@@ -309,6 +322,19 @@ export default class PodmanBashExecutor extends LocalBashExecutor {
     if (names.length) await this.runPodman(['rm', '-f', '--time', '0', ...names], { timeoutMs: 30_000 })
   }
 
+  /**
+   * Best effort: drop managed images of earlier Containerfiles, so each edit
+   * does not leave a full toolchain image behind. One still used by a running
+   * container is refused by podman and stays until a later build.
+   */
+  async removeStaleImages(signal) {
+    const listed = await this.runPodman(['images', '--filter', `reference=${MANAGED_REPO}:*`, '--format', '{{.Repository}}:{{.Tag}}'], { timeoutMs: 15_000, signal })
+    if (listed.exitCode !== 0) return
+    const current = this.image()
+    const stale = listed.stdout.split('\n').map((line) => line.trim()).filter((ref) => ref && ref !== current)
+    if (stale.length) await this.runPodman(['image', 'rm', ...stale], { timeoutMs: 60_000, signal })
+  }
+
   /** Remove session containers left by DSH processes that died without teardown. */
   async removeOrphans(signal) {
     const listed = await this.runPodman(
@@ -327,6 +353,11 @@ export default class PodmanBashExecutor extends LocalBashExecutor {
   spawnSpec(spec, argv, stdoutMaxBytes, signal) {
     const base = super.spawnSpec(spec, argv, stdoutMaxBytes, signal)
     return { ...base, cwd: packageDir, env: clientEnv() }
+  }
+
+  /** The configured image, else the managed one built from the bundled Containerfile. */
+  image() {
+    return this.config.image.get() || MANAGED_IMAGE
   }
 
   podmanBin() {
@@ -367,16 +398,17 @@ export default class PodmanBashExecutor extends LocalBashExecutor {
     this.rootless = rootless
     if (!(await this.imageExists(signal))) {
       if (!this.config.autoBuild.get()) {
-        throw unavailable(`image '${this.config.image.get()}' does not exist and autoBuild is disabled`)
+        throw unavailable(`image '${this.image()}' does not exist and autoBuild is disabled`)
       }
       const build = await this.runPodman(
-        ['build', '--tag', this.config.image.get(), '--file', path.join(packageDir, 'Containerfile'), packageDir],
+        ['build', '--tag', this.image(), '--file', containerfile, packageDir],
         { timeoutMs: bootstrapTimeoutMs, signal },
       )
       if (build.exitCode !== 0) {
         const detail = (build.stderr || build.stdout || `exit ${build.exitCode}`).slice(-4000)
-        throw unavailable(`building sandbox image '${this.config.image.get()}' failed: ${detail}`)
+        throw unavailable(`building sandbox image '${this.image()}' failed: ${detail}`)
       }
+      if (!this.config.image.get()) await this.removeStaleImages(signal)
     }
     await this.removeOrphans(signal)
   }
@@ -388,7 +420,7 @@ export default class PodmanBashExecutor extends LocalBashExecutor {
   }
 
   async imageExists(signal) {
-    const result = await this.runPodman(['image', 'exists', this.config.image.get()], { timeoutMs: 15_000, signal })
+    const result = await this.runPodman(['image', 'exists', this.image()], { timeoutMs: 15_000, signal })
     return result.exitCode === 0
   }
 
